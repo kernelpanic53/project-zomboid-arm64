@@ -9,12 +9,16 @@ on:
     paths:
       - "Dockerfile"
       - "scripts/**"
+      - "charts/**"
+      - ".github/workflows/build.yml"
   pull_request:
     branches:
       - main
     paths:
       - "Dockerfile"
       - "scripts/**"
+      - "charts/**"
+      - ".github/workflows/build.yml"
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -48,9 +52,11 @@ jobs:
           bash -n scripts/entrypoint.sh
           bash -n scripts/healthcheck.sh
           bash -n scripts/security-updates.sh
+          sh -n scripts/java-wrapper.sh
+          bash -n scripts/benchmark.sh
 
       - name: ShellCheck
-        run: shellcheck scripts/entrypoint.sh scripts/healthcheck.sh scripts/security-updates.sh
+        run: shellcheck scripts/entrypoint.sh scripts/healthcheck.sh scripts/security-updates.sh scripts/java-wrapper.sh scripts/benchmark.sh
 
       - name: Install Helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5

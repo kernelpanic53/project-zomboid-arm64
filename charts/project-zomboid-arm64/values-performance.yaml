@@ -1,0 +1,19 @@
+# Experimental Pi 5 profile. Start from 4 KiB kernel and a separate release.
+# Supply an experimental image SHA/tag, not production latest.
+server:
+  memoryXms: "1G"
+  memoryXmx: "4G"
+  updateOnStart: false
+  steamcmdValidate: false
+  javaRuntime: bundled
+  jitMode: c1
+  jvmExtraArgs: "-XX:ActiveProcessorCount=4"
+resources:
+  requests:
+    cpu: "2"
+    memory: 3Gi
+  limits:
+    cpu: "4"
+    memory: 6Gi
+nodeSelector:
+  kubernetes.io/arch: arm64

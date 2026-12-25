@@ -13,4 +13,10 @@ if [ ! -x "$JAVA_BIN" ]; then
     exit 1
 fi
 
-exec /usr/local/bin/box64 "$JAVA_BIN" "$@"
+export LD_LIBRARY_PATH="${SERVER_DIR}/linux64:${SERVER_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+case "$(uname -m)" in
+    aarch64|arm64) exec /usr/local/bin/box64 "$JAVA_BIN" "$@" ;;
+    x86_64|amd64) exec "$JAVA_BIN" "$@" ;;
+    *) echo "Unsupported architecture" >&2; exit 1 ;;
+esac

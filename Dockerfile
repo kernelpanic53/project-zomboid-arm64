@@ -199,7 +199,12 @@ USER pz:pz
 
 RUN test -f /opt/zulu-jre/bin/java \
     && test -x /opt/zulu-jre/bin/java \
-    && /opt/zulu-jre/bin/java -version
+    && test "$(od -An -tx1 -j18 -N2 /opt/zulu-jre/bin/java | tr -d ' \\n')" = "3e00" \
+    && case "${TARGETARCH}" in \
+        amd64) /opt/zulu-jre/bin/java -version ;; \
+        arm64) echo "Verified x86-64 Zulu JRE for Box64" ;; \
+        *) exit 1 ;; \
+    esac
 
 WORKDIR /opt/zomboid
 

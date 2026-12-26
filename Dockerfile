@@ -199,7 +199,7 @@ USER pz:pz
 
 RUN test -f /opt/zulu-jre/bin/java \
     && test -x /opt/zulu-jre/bin/java \
-    && test "$(od -An -tx1 -j18 -N2 /opt/zulu-jre/bin/java | tr -d ' \\n')" = "3e00" \
+    && test "$(od -An -tx1 -j18 -N2 /opt/zulu-jre/bin/java | tr -d '[:space:]')" = "3e00" \
     && case "${TARGETARCH}" in \
         amd64) /opt/zulu-jre/bin/java -version ;; \
         arm64) echo "Verified x86-64 Zulu JRE for Box64" ;; \

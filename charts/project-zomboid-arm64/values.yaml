@@ -20,9 +20,13 @@ server:
   steamPort2: 8767
   rconPort: 27015
   memory: 4G
-  memoryXms: ""
+  memoryXms: "1G"
   memoryXmx: ""
-  updateOnStart: true
+  # Fresh installations still download automatically. Enable explicitly for updates.
+  updateOnStart: false
+  steamcmdValidate: false
+  steamcmdDynarec: "0"
+  allowNon4kPages: false
   adminUsername: admin
   debug: false
   # SteamCMD manages the server install; enable Steam networking by default.
@@ -130,7 +134,7 @@ resources:
     memory: 4Gi
   limits:
     cpu: "4"
-    memory: 8Gi
+    memory: 6Gi
 
 startupProbe:
   enabled: true

@@ -3,6 +3,20 @@ set -euo pipefail
 
 RCON_PORT="${RCON_PORT:-27015}"
 SERVER_PID_FILE="${PZ_CONFIG_DIR:-/config}/.pz-server.pid"
+MODE="${1:-live}"
+SERVER_PORT="${SERVER_PORT:-16261}"
+
+if [[ "$MODE" == ready ]]; then
+    if [[ -n "${SERVER_RCON_PASSWORD:-}" ]]; then
+        nc -z -w 2 127.0.0.1 "$RCON_PORT"
+    else
+        # A bound game UDP socket is a better signal than just a live JVM.
+        # It is not proof a client can complete a full game handshake.
+        port_hex="$(printf '%04X' "$SERVER_PORT")"
+        awk -v port="$port_hex" 'FNR > 1 && $2 ~ (":" port "$") { found=1 } END { exit !found }' /proc/net/udp /proc/net/udp6
+    fi
+    exit $?
+fi
 
 if nc -z 127.0.0.1 "$RCON_PORT" >/dev/null 2>&1; then
     exit 0

@@ -113,6 +113,13 @@ spec:
             - name: UPDATE_ON_START
               value: {{ .Values.server.updateOnStart | quote }}
 
+            - name: STEAMCMD_VALIDATE
+              value: {{ .Values.server.steamcmdValidate | quote }}
+            - name: STEAMCMD_DYNAREC
+              value: {{ .Values.server.steamcmdDynarec | quote }}
+            - name: PZ_ALLOW_NON_4K_PAGES
+              value: {{ .Values.server.allowNon4kPages | quote }}
+
             - name: SERVER_ADMIN_USERNAME
               value: {{ .Values.server.adminUsername | quote }}
 
@@ -237,35 +244,37 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
 
+          {{- if .Values.startupProbe.enabled }}
           startupProbe:
-            {{- if .Values.startupProbe.enabled }}
             exec:
               command:
                 - /usr/local/bin/healthcheck.sh
+                - ready
             failureThreshold: {{ .Values.startupProbe.failureThreshold }}
             periodSeconds: {{ .Values.startupProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.startupProbe.timeoutSeconds }}
-            {{- end }}
+          {{- end }}
 
+          {{- if .Values.readinessProbe.enabled }}
           readinessProbe:
-            {{- if .Values.readinessProbe.enabled }}
             exec:
               command:
                 - /usr/local/bin/healthcheck.sh
+                - ready
             failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
-            {{- end }}
+          {{- end }}
 
+          {{- if .Values.livenessProbe.enabled }}
           livenessProbe:
-            {{- if .Values.livenessProbe.enabled }}
             exec:
               command:
                 - /usr/local/bin/healthcheck.sh
             failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
             periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds }}
-            {{- end }}
+          {{- end }}
 
           volumeMounts:
             - name: server-data

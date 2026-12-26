@@ -46,10 +46,53 @@ Project Zomboid's Linux dedicated server is x86_64. This is therefore an
 ARM64 compatibility image, not a native ARM64 server. Box64 is required.
 
 Initial installation/update is done by SteamCMD at container startup into a
-persistent PVC. This allows `UPDATE_ON_START=true` to pick up a new Project
+persistent PVC. Set `UPDATE_ON_START=true` to pick up a new Project
 Zomboid build without rebuilding the image. Steam networking is enabled by
 default; set `server.noSteam=true` for direct-connect mode.
 
 ## Security maintenance
 
 The image upgrades Debian packages at build time. A weekly ARM64 rebuild pulls a fresh base image, refreshes Debian packages, scans the exact image it will publish, and blocks publication for fixable High/Critical Debian OS findings. Full OS and library scan reports are retained as workflow artifacts for 30 days. See [SECURITY.md](SECURITY.md) for scope and limits.
+
+
+## Performance laboratory (experimental branch)
+
+This branch adds a native linux/amd64 build for comparison on an x86 VM and
+retains the ARM64 build with the pinned Box64 0.4.4. The AMD64 run does not
+exercise Box64. Buildx can cross-build ARM64 with existing QEMU/binfmt support,
+but nested emulation on x86 is not a useful Raspberry Pi performance benchmark.
+
+On your Ubuntu 24.04 VM, with Docker/Buildx, Helm, Python 3 and ShellCheck installed:
+
+```bash
+bash scripts/benchmark.sh
+```
+
+The script builds and validates the native image, renders Helm, performs an
+initial game download, and compares default, C1 and interpreter Java startup
+with fresh config volumes and the same installed depot. It waits for RCON to
+listen (a startup proxy, not an end-to-end client test), saves timing, logs and
+container state in /tmp, and deletes only the named benchmark containers and
+volumes. It stops at the first unsuccessful sample. No ports are published and
+Steam networking defaults to off for this test; set BENCH_NO_STEAM=false for a
+separate Steam registration test. Ensure adequate VM disk and memory.
+
+For a 4K-page ARM64 node, run the same script natively. Use
+BENCH_MODES="interpreter c1" for an initial conservative comparison, then
+BENCH_JAVA_RUNTIME=zulu for a separate Java patch comparison. A C1/JIT crash is
+a useful result; inspect the captured logs before making it a default.
+
+The new default skips SteamCMD after a complete install, and validation is
+opt-in. To update deliberately use UPDATE_ON_START=true; add
+STEAMCMD_VALIDATE=true for full verification. STEAMCMD_DYNAREC=1 is a separate
+experiment, because SteamCMD networking has previously failed with dynarec.
+Do not change several Box64 memory-model flags simultaneously. Keep the
+conservative emulator flags fixed until the JVM comparison is complete.
+
+The initial heap is now 1G and the max heap remains 4G by default. The chart
+has an experimental values-performance.yaml overlay for C1, 4 visible CPUs
+and a 6Gi container memory limit. Change the image tag to the experimental
+image you built, and test with separate PVCs; the default ARM node selector
+is unchanged. Box64 0.4.4 and PZ previously failed on a 16KiB kernel. The
+entrypoint now fails early on non-4KiB ARM64 hosts unless explicitly overridden
+with PZ_ALLOW_NON_4K_PAGES=true. A 4KiB host is not a guarantee of game stability.

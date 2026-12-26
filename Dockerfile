@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-ARG DEBIAN_IMAGE=arm64v8/debian:trixie-slim
+ARG DEBIAN_IMAGE=debian:trixie-slim
 
 # -----------------------------------------------------------------------------
 # Box64: ARM64 userspace emulator for the x86_64 Project Zomboid server/JRE.
@@ -13,40 +13,25 @@ ARG BOX64_SHA256=99c6de4f509e46ab1de15df740d0e0ea338a7790efa3f67510dfbb975cc2402
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-RUN apt-get update \
-    && test "${TARGETARCH:-$(dpkg --print-architecture)}" = arm64 \
-    && apt-get install -y --no-install-recommends \
-        build-essential \
-        ca-certificates \
-        cmake \
-        curl \
-        python3 \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /tmp/box64
-
-RUN curl --fail --location --show-error --silent --retry 3 \
-        "https://github.com/ptitSeb/box64/archive/refs/tags/v${BOX64_VERSION}.tar.gz" \
-        --output box64.tar.gz \
-    && echo "${BOX64_SHA256}  box64.tar.gz" | sha256sum --check --strict \
-    && mkdir source build \
-    && tar --extract --gzip \
-        --file box64.tar.gz \
-        --strip-components=1 \
-        --directory source \
-    && cmake \
-        -S source \
-        -B build \
-        -DARM_DYNAREC=ON \
-        -DBOX32=ON \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX=/usr/local \
-        -DNOGIT=1 \
-    && cmake --build build --parallel "$(nproc)" \
-    && DESTDIR=/box64-root cmake --install build \
-    && install -D -m 0644 \
-        source/LICENSE \
-        /box64-root/usr/share/licenses/box64/LICENSE
+RUN mkdir -p /box64-root \
+    && if [ "${TARGETARCH}" = arm64 ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl python3 \
+        && mkdir -p /tmp/box64/source /tmp/box64/build \
+        && curl --fail --location --show-error --silent --retry 3 \
+            "https://github.com/ptitSeb/box64/archive/refs/tags/v${BOX64_VERSION}.tar.gz" \
+            --output /tmp/box64/box64.tar.gz \
+        && echo "${BOX64_SHA256}  /tmp/box64/box64.tar.gz" | sha256sum --check --strict \
+        && tar -xzf /tmp/box64/box64.tar.gz --strip-components=1 -C /tmp/box64/source \
+        && cmake -S /tmp/box64/source -B /tmp/box64/build \
+            -DARM_DYNAREC=ON -DBOX32=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr/local -DNOGIT=1 \
+        && cmake --build /tmp/box64/build --parallel "$(nproc)" \
+        && DESTDIR=/box64-root cmake --install /tmp/box64/build \
+        && install -D -m 0644 /tmp/box64/source/LICENSE /box64-root/usr/share/licenses/box64/LICENSE; \
+    elif [ "${TARGETARCH}" != amd64 ]; then \
+        echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1; \
+    fi
 
 # -----------------------------------------------------------------------------
 # x86_64 SteamCMD, executed through Box64. Seed the latest Valve packages from
@@ -60,7 +45,6 @@ ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN apt-get update \
-    && test "${TARGETARCH:-$(dpkg --print-architecture)}" = arm64 \
     && apt-get install -y --no-install-recommends ca-certificates curl python3 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -93,7 +77,7 @@ RUN apt-get update \
     && mkdir -p /java-root/opt/zulu-jre
 
 RUN metadata="$(curl --fail --location --show-error --silent --retry 3 \
-        "https://api.azul.com/metadata/v1/zulu/packages/?java_version=${ZULU_JRE_VERSION}&os=linux&arch=x64&archive_type=tar.gz&java_package_type=jre&release_status=ga&availability_types=CA&include_fields=sha256_hash")" \
+        "https://api.azul.com/metadata/v1/zulu/packages/?java_version=${ZULU_JRE_VERSION}&os=linux-glibc&arch=x64&archive_type=tar.gz&java_package_type=jre&release_status=ga&availability_types=CA&include_fields=sha256_hash")" \
     && url="$(jq -er '.[0].download_url' <<< "$metadata")" \
     && sha256="$(jq -er '.[0].sha256_hash' <<< "$metadata")" \
     && curl --fail --location --show-error --silent --retry 3 "$url" --output /tmp/zulu-jre.tar.gz \
@@ -103,7 +87,7 @@ RUN metadata="$(curl --fail --location --show-error --silent --retry 3 \
     && rm -f /tmp/zulu-jre.tar.gz
 
 # -----------------------------------------------------------------------------
-# Final ARM64 image.
+# Final runtime: native amd64 or ARM64 with Box64.
 # -----------------------------------------------------------------------------
 FROM ${DEBIAN_IMAGE} AS runtime
 
@@ -111,8 +95,8 @@ ARG PUID=1000
 ARG PGID=1000
 ARG TARGETARCH
 
-LABEL org.opencontainers.image.title="Project Zomboid dedicated server for ARM64" \
-      org.opencontainers.image.description="Project Zomboid dedicated server for ARM64 Kubernetes using SteamCMD and Box64" \
+LABEL org.opencontainers.image.title="Project Zomboid dedicated server (ARM64 and amd64)" \
+      org.opencontainers.image.description="Project Zomboid dedicated server for ARM64 Kubernetes using SteamCMD and Box64 on ARM64; native execution on amd64" \
       org.opencontainers.image.source="https://github.com/kernelpanic53/project-zomboid-arm64" \
       org.opencontainers.image.licenses="MIT"
 
@@ -139,6 +123,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     BOX64_SSE42=0 \
     BOX64_MAXCPU=4 \
     JAVA_RUNTIME=bundled \
+    STEAMCMD_VALIDATE=false \
+    STEAMCMD_DYNAREC=0 \
+    PZ_ALLOW_NON_4K_PAGES=false \
     SERVER_NAME=servertest \
     SERVER_PUBLIC=false \
     SERVER_PORT=16261 \
@@ -147,14 +134,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
     STEAM_PORT_2=8767 \
     RCON_PORT=27015 \
     SERVER_BRANCH=public \
-    UPDATE_ON_START=true \
+    UPDATE_ON_START=false \
     MEMORY=4G
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY --chmod=0755 scripts/security-updates.sh /usr/local/bin/security-updates.sh
 RUN apt-get update \
-    && test "${TARGETARCH:-$(dpkg --print-architecture)}" = arm64 \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -166,6 +152,9 @@ RUN apt-get update \
         libstdc++6 \
         libx11-6 \
         libxext6 \
+        libsdl3-0 \
+        libxrender1 \
+        libxtst6 \
         netcat-openbsd \
         procps \
         tini \
@@ -209,7 +198,13 @@ COPY --chmod=0755 scripts/java-wrapper.sh /usr/local/bin/java
 USER pz:pz
 
 RUN test -f /opt/zulu-jre/bin/java \
-    && test -x /opt/zulu-jre/bin/java
+    && test -x /opt/zulu-jre/bin/java \
+    && test "$(od -An -tx1 -j18 -N2 /opt/zulu-jre/bin/java | tr -d '[:space:]')" = "3e00" \
+    && case "${TARGETARCH}" in \
+        amd64) /opt/zulu-jre/bin/java -version ;; \
+        arm64) echo "Verified x86-64 Zulu JRE for Box64" ;; \
+        *) exit 1 ;; \
+    esac
 
 WORKDIR /opt/zomboid
 

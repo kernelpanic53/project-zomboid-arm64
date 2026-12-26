@@ -20,7 +20,11 @@ MEMORY="${MEMORY:-4G}"
 MEMORY_XMS="${MEMORY_XMS:-}"
 MEMORY_XMX="${MEMORY_XMX:-}"
 
-UPDATE_ON_START="${UPDATE_ON_START:-true}"
+UPDATE_ON_START="${UPDATE_ON_START:-false}"
+STEAMCMD_VALIDATE="${STEAMCMD_VALIDATE:-false}"
+STEAMCMD_DYNAREC="${STEAMCMD_DYNAREC:-0}"
+HOST_ARCH="$(uname -m)"
+START_SECONDS=$SECONDS
 
 SERVER_ADMIN_USERNAME="${SERVER_ADMIN_USERNAME:-admin}"
 SERVER_ADMIN_PASSWORD="${SERVER_ADMIN_PASSWORD:-}"
@@ -54,7 +58,7 @@ SERVER_INI="${SERVER_CONFIG_DIR}/${SERVER_NAME}.ini"
 
 
 log() {
-    echo "[entrypoint] $*"
+    printf "[entrypoint +%ss] %s\n" "$((SECONDS - START_SECONDS))" "$*"
 }
 
 
@@ -109,7 +113,10 @@ install_server() {
     else
         steamcmd_args+=("+app_update" "380870")
     fi
-    steamcmd_args+=("validate" "+quit")
+    if [[ "${STEAMCMD_VALIDATE,,}" == true ]]; then
+        steamcmd_args+=("validate")
+    fi
+    steamcmd_args+=("+quit")
 
     # SteamCMD self-updates and writes package state beside its executable.
     # Run a fresh writable copy because the image is read-only and the
@@ -124,7 +131,7 @@ install_server() {
     cp -R "$STEAMCMD_DIR/." "$steamcmd_work_dir/"
     chmod -R u+rwX "$steamcmd_work_dir"
 
-    log "Starting x86_64 SteamCMD through Box64; the first download can take several minutes"
+    log "Starting SteamCMD (arch=$HOST_ARCH, validate=$STEAMCMD_VALIDATE, dynarec=$STEAMCMD_DYNAREC on ARM64)"
     # Valve's refreshed steamcmd.sh selects linuxarm64/steamcmd on an ARM64
     # host. Launch the x86_64 binary explicitly: Box64's Box32 path currently
     # fails while loading steamconsole.so. The image seeds the current package
@@ -138,13 +145,17 @@ install_server() {
         log "SteamCMD attempt ${steamcmd_attempt}/${steamcmd_max_attempts}"
         if (
             cd "$steamcmd_work_dir"
+            if [[ "$HOST_ARCH" == x86_64 ]]; then
+                LD_LIBRARY_PATH="$steamcmd_work_dir/linux64" "$steamcmd_work_dir/linux64/steamcmd" "${steamcmd_args[@]}"
+            else
             BOX64_LOG="${BOX64_LOG:-0}" \
                 BOX64_AES="${BOX64_AES:-0}" \
-                BOX64_DYNAREC=0 \
+                BOX64_DYNAREC="$STEAMCMD_DYNAREC" \
                 BOX64_LD_LIBRARY_PATH="$steamcmd_work_dir/linux64:${BOX64_LD_LIBRARY_PATH:-}" \
                 BOX64_PCLMULQDQ="${BOX64_PCLMULQDQ:-0}" \
                 LD_LIBRARY_PATH="$steamcmd_work_dir/linux64:${LD_LIBRARY_PATH:-}" \
                 /usr/local/bin/box64 "$steamcmd_work_dir/linux64/steamcmd" "${steamcmd_args[@]}"
+            fi
         ) 2>&1 | tee "$steamcmd_log"; then
             steamcmd_status=0
             break
@@ -181,15 +192,13 @@ configure_steam_compatibility() {
     # Under Box64, provide libsteam.so as a symlink to steamclient.so
     # so the Steam networking libraries can resolve correctly.
 
-    if [[ -f "$SERVER_DIR/linux64/steamclient.so" ]]; then
+    if [[ -f "$SERVER_DIR/linux64/steamclient.so" && ! -e "$SERVER_DIR/linux64/libsteam.so" ]]; then
         ln -sfn "steamclient.so" "$SERVER_DIR/linux64/libsteam.so"
         log "Configured linux64/libsteam.so -> steamclient.so"
-    else
-        log "WARNING: ${SERVER_DIR}/linux64/steamclient.so not found"
     fi
 
     # Also provide the compatibility link at the server root.
-    if [[ -f "$SERVER_DIR/steamclient.so" ]]; then
+    if [[ -f "$SERVER_DIR/steamclient.so" && ! -e "$SERVER_DIR/libsteam.so" ]]; then
         ln -sfn "steamclient.so" "$SERVER_DIR/libsteam.so"
         log "Configured libsteam.so -> steamclient.so"
     fi
@@ -200,7 +209,9 @@ configure_java() {
     local java_bin
     local java_output
 
-    case "${JAVA_RUNTIME,,}" in
+    JAVA_RUNTIME="${JAVA_RUNTIME,,}"
+    export JAVA_RUNTIME
+    case "$JAVA_RUNTIME" in
         bundled)
             java_bin="${SERVER_DIR}/jre64/bin/java"
             ;;
@@ -213,7 +224,7 @@ configure_java() {
     esac
 
     if [[ ! -x "$java_bin" ]]; then
-        fail "Selected Java runtime '${JAVA_RUNTIME}' not found or not executable at ${java_bin}; rebuild the image with INCLUDE_ZULU_JRE_OVERRIDE=true to enable zulu"
+        fail "Selected Java runtime '${JAVA_RUNTIME}' not found or not executable at ${java_bin}; check the selected image and installation"
     fi
 
     log "Java runtime (${JAVA_RUNTIME}): ${java_bin}"
@@ -221,7 +232,7 @@ configure_java() {
     # The /usr/local/bin/java wrapper launches the selected x86_64 runtime
     # through Box64.
     if java_output="$(java -version 2>&1)"; then
-        log "Java runtime successfully started through Box64"
+        log "Java runtime successfully started (arch=$HOST_ARCH)"
 
         while IFS= read -r line; do
             log "Java: ${line}"
@@ -284,6 +295,7 @@ configure_server_ini() {
     set_ini "RCONPort" "$RCON_PORT"
 
     set_ini "Public" "$SERVER_PUBLIC"
+    if [[ -n "${SERVER_DISPLAY_NAME:-}" ]]; then set_ini "PublicName" "$SERVER_DISPLAY_NAME"; fi
 
     if [[ -n "$SERVER_PASSWORD" ]]; then
         set_ini "Password" "$SERVER_PASSWORD"
@@ -318,76 +330,6 @@ configure_server_ini() {
 }
 
 
-configure_jvm() {
-    local jvm_file="${SERVER_DIR}/ProjectZomboid64.json"
-    local tmp
-
-    if [[ ! -f "$jvm_file" ]]; then
-        log "No ProjectZomboid64.json found; using server defaults"
-        return
-    fi
-
-    tmp="$(mktemp "${jvm_file}.XXXXXX")"
-
-    jq \
-        --arg xms "$MEMORY_XMS" \
-        --arg xmx "$MEMORY_XMX" \
-        '
-        if ($xms | length) > 0 then
-            map(
-                if (
-                    type == "string"
-                    and startswith("-Xms")
-                ) then
-                    "-Xms" + $xms
-                else
-                    .
-                end
-            )
-        else
-            map(
-                select(
-                    type != "string"
-                    or (startswith("-Xms") | not)
-                )
-            )
-        end
-        |
-        if ($xmx | length) > 0 then
-            map(
-                if (
-                    type == "string"
-                    and startswith("-Xmx")
-                ) then
-                    "-Xmx" + $xmx
-                else
-                    .
-                end
-            )
-        else
-            map(
-                select(
-                    type != "string"
-                    or (startswith("-Xmx") | not)
-                )
-            )
-        end
-        |
-        map(
-            select(
-                type != "string"
-                or (startswith("-XX:") | not)
-            )
-        )
-        ' \
-        "$jvm_file" > "$tmp"
-
-    mv "$tmp" "$jvm_file"
-
-    log "Configured JVM options in ${jvm_file}"
-}
-
-
 configure_environment() {
     export PZ_SERVER_DIR="$SERVER_DIR"
     export PZ_CONFIG_DIR="$CONFIG_DIR"
@@ -399,14 +341,12 @@ configure_environment() {
 
     export BOX64_PATH="${SERVER_DIR}/linux64:${SERVER_DIR}"
     export BOX64_LD_LIBRARY_PATH="${SERVER_DIR}/linux64:${SERVER_DIR}"
-    export LD_LIBRARY_PATH="${SERVER_DIR}/linux64:${SERVER_DIR}:${LD_LIBRARY_PATH:-}"
 
     export PATH="/usr/local/bin:/usr/bin:/bin:${SERVER_DIR}:${SERVER_DIR}/linux64"
 
     log "BOX64_LOG=${BOX64_LOG:-0}"
     log "BOX64_PATH=${BOX64_PATH}"
     log "BOX64_LD_LIBRARY_PATH=${BOX64_LD_LIBRARY_PATH}"
-    log "LD_LIBRARY_PATH=${LD_LIBRARY_PATH}"
     log "BOX64_DYNACACHE=${BOX64_DYNACACHE}"
     log "BOX64_DYNACACHE_FOLDER=${BOX64_DYNACACHE_FOLDER}"
     log "BOX64_DYNACACHE_LIMIT=${BOX64_DYNACACHE_LIMIT} MiB"
@@ -433,11 +373,16 @@ build_classpath() {
 
     if [[ -f "$json_file" ]]; then
         cp="$(jq -r '
-            [ .[]?
-              | select(type == "string")
-              | select(startswith("-Djava.class.path="))
-              | sub("^-Djava.class.path="; "")
-            ] | first // empty
+            if type == "object" and (.classPath | type) == "array" then
+                .classPath | map(select(type == "string")) | join(":")
+            elif type == "object" and (.classPath | type) == "string" then
+                .classPath
+            else
+                [ (if type == "object" then (.vmArgs // []) else . end)
+                  | arrays | .[] | strings | select(startswith("-Djava.class.path="))
+                  | sub("^-Djava.class.path="; "")
+                ] | first // empty
+            end
         ' "$json_file" 2>/dev/null || true)"
     fi
 
@@ -455,7 +400,7 @@ start_server() {
     local jvm_mem_args=()
     local classpath
     local xmx="${MEMORY_XMX:-$MEMORY}"
-    local xms="${MEMORY_XMS:-$MEMORY}"
+    local xms="${MEMORY_XMS:-1G}"
 
     if [[ -n "$JAVA_EXTRA_ARGS" ]]; then
         # shellcheck disable=SC2206
@@ -509,8 +454,11 @@ start_server() {
             jit_args+=( "-XX:TieredStopAtLevel=1" )
             log "JIT mode: C1 only (-XX:TieredStopAtLevel=1)"
             ;;
-        default|*)
+        default)
             log "JIT mode: default (JVM-managed)"
+            ;;
+        *)
+            fail "JAVA_JIT_MODE must be interpreter, c1, or default"
             ;;
     esac
 
@@ -547,11 +495,13 @@ start_server() {
     # -Duser.timezone=UTC avoids the bundled JRE needing to resolve a
     # system timezone name, which can fail under Box64 while reading the
     # JRE's tzdb.dat.
+    # hs_err files and timing survive a pod restart.
     printf '%s\n' "$$" > "$SERVER_PID_FILE"
     exec java \
         "${jvm_mem_args[@]}" \
         "${jit_args[@]}" \
         "${extra_jvm_args[@]}" \
+        "-XX:ErrorFile=${CONFIG_DIR}/hs_err_pid%p.log" \
         -Djava.awt.headless=true \
         "-Dzomboid.steam=${steam_flag}" \
         -Dzomboid.znetlog=1 \
@@ -579,7 +529,21 @@ main() {
     # The bundled Java runtime is downloaded as part of the
     # Project Zomboid server installation.
     require_command curl
-    require_command box64
+    case "$HOST_ARCH" in
+        aarch64)
+            require_command box64
+            local page_size
+            page_size="$(getconf PAGE_SIZE)"
+            log "ARM64 host page size: $page_size"
+            if [[ "$page_size" != 4096 && "${PZ_ALLOW_NON_4K_PAGES:-false}" != true ]]; then
+                fail "This Box64/PZ combination has failed on non-4K kernels. Use a 4K kernel or set PZ_ALLOW_NON_4K_PAGES=true for an experimental run."
+            fi
+            ;;
+        x86_64)
+            log "Native amd64 baseline: Box64 not used"
+            ;;
+        *) fail "Unsupported architecture: $HOST_ARCH" ;;
+    esac
     require_command jq
 
     configure_environment
@@ -587,7 +551,7 @@ main() {
     # Use the game jar as the "already installed" marker. ProjectZomboid64
     # is the unused pzexe launcher and is non-executable after download, so
     # it is not a reliable presence check.
-    if [[ "${UPDATE_ON_START,,}" == "true" || ! -f "$SERVER_DIR/java/projectzomboid.jar" ]]; then
+    if [[ "${UPDATE_ON_START,,}" == "true" || ! -f "$SERVER_DIR/java/projectzomboid.jar" || ! -x "$SERVER_DIR/jre64/bin/java" ]]; then
         install_server
     else
         log "UPDATE_ON_START=false and server files already exist; skipping update"
@@ -597,7 +561,6 @@ main() {
     configure_steam_compatibility
     configure_java
     configure_server_ini
-    configure_jvm
 
     log "Project Zomboid configuration complete"
 

@@ -62,3 +62,18 @@ To build with a different Java 25 patch, pass
 `--build-arg ZULU_JRE_VERSION=<version>` and rebuild the image. The Zulu runtime
 is included in the image; leave `server.javaRuntime` set to `bundled` to keep
 using the server depot's Java runtime.
+
+## Storage and performance
+
+For new installs consider 16Gi for persistence.server.size and 10Gi for
+persistence.config.size. The latter includes saves, backups and up to 2Gi
+of Box64 cache. Existing claim template sizes are retained for upgrades.
+For either volume, set existingClaim to a writable claim in the release
+namespace or enabled=false for temporary emptyDir storage. Never disable
+persistence for production saves. Switching storage layouts on an existing
+StatefulSet may require migration. Back up first and use a separate release
+for experiments. imagePullSecrets accepts a list of objects with a name key.
+
+Use values-performance.yaml on a 4KiB-page Pi to test C1. Both profiles
+request 4Gi and limit memory to 6Gi. Use server.updateOnStart=true for
+a planned game update, then disable it again for subsequent restarts.

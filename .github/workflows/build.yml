@@ -45,7 +45,7 @@ jobs:
       - name: Install validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck
+          sudo apt-get install -y shellcheck python3-yaml
 
       - name: Check shell syntax
         run: |
@@ -62,6 +62,9 @@ jobs:
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
         with:
           version: v3.17.3
+
+      - name: Test Helm profiles and volume layouts
+        run: /usr/bin/python3 scripts/test-chart.py
 
       - name: Helm lint
         run: |

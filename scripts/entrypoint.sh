@@ -49,7 +49,10 @@ JAVA_RUNTIME="${JAVA_RUNTIME:-bundled}"
 #   interpreter - force -Xint (no JIT; most stable, slowest)
 #   c1          - JIT with C1 only, no C2 (-XX:TieredStopAtLevel=1)
 #   default     - let the JVM decide (fastest, may SIGILL under Box64)
-JAVA_JIT_MODE="${JAVA_JIT_MODE:-interpreter}"
+if [[ -z "${JAVA_JIT_MODE:-}" ]]; then
+    JAVA_JIT_MODE=interpreter
+    if [[ "$HOST_ARCH" == x86_64 ]]; then JAVA_JIT_MODE=default; fi
+fi
 
 HOME="${HOME:-/home/pz}"
 
@@ -430,8 +433,7 @@ start_server() {
 
     classpath="$(build_classpath)"
 
-    # Steam networking under Box64 is unreliable; disable it unless the
-    # operator explicitly opts in. GameServer accepts -nosteam.
+    # Keep the Steam system property in sync with the game command line.
     if [[ "${NO_STEAM,,}" != "true" ]]; then
         local steam_flag="1"
     else

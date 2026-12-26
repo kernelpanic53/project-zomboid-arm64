@@ -12,7 +12,7 @@ publication when Debian has an available fix for a High or Critical OS finding.
 Other findings remain visible in the report for review. If an update is not yet
 available from Debian, the build cannot patch it automatically.
 
-The scan covers the container filesystem, including Box64 and DepotDownloader
+The scan covers the container filesystem, including Box64 and SteamCMD
 files copied into the image. Project Zomboid server files and its bundled x86_64
 JRE are downloaded to the persistent `/opt/zomboid` volume at startup, so they
 are not covered by the image scan. Keep the server branch current, review

@@ -88,6 +88,8 @@ service:
     steam2: null
     rcon: null
 
+# Keep existing claim templates unchanged on upgrades. For fresh installs,
+# consider 16Gi server and 10Gi config. Disabled volumes are ephemeral.
 persistence:
   server:
     enabled: true
@@ -138,7 +140,7 @@ resources:
 
 startupProbe:
   enabled: true
-  # SteamCMD downloads and validates the server before the game process exists.
+  # SteamCMD downloads the server before the game process exists.
   # On slower ARM64 systems this may take several hours; Kubernetes suppresses
   # liveness and readiness checks until this startup probe succeeds.
   failureThreshold: 2160

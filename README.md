@@ -55,9 +55,9 @@ default; set `server.noSteam=true` for direct-connect mode.
 The image upgrades Debian packages at build time. A weekly ARM64 rebuild pulls a fresh base image, refreshes Debian packages, scans the exact image it will publish, and blocks publication for fixable High/Critical Debian OS findings. Full OS and library scan reports are retained as workflow artifacts for 30 days. See [SECURITY.md](SECURITY.md) for scope and limits.
 
 
-## Performance laboratory (experimental branch)
+## Performance testing
 
-This branch adds a native linux/amd64 build for comparison on an x86 VM and
+This repository includes a native linux/amd64 build for comparison on an x86 VM and
 retains the ARM64 build with the pinned Box64 0.4.4. The AMD64 run does not
 exercise Box64. Buildx can cross-build ARM64 with existing QEMU/binfmt support,
 but nested emulation on x86 is not a useful Raspberry Pi performance benchmark.
@@ -96,3 +96,22 @@ image you built, and test with separate PVCs; the default ARM node selector
 is unchanged. Box64 0.4.4 and PZ previously failed on a 16KiB kernel. The
 entrypoint now fails early on non-4KiB ARM64 hosts unless explicitly overridden
 with PZ_ALLOW_NON_4K_PAGES=true. A 4KiB host is not a guarantee of game stability.
+
+### Repeat starts and Steam check
+
+Install Python 3 with PyYAML (Ubuntu package `python3-yaml`) alongside the
+tools above. Run from the repository root on the test host:
+
+```bash
+BENCH_RESTARTS=true BENCH_STEAM_TEST=true bash scripts/benchmark.sh
+```
+
+The opt-in restart cases reuse the cache directory across a fresh world and
+then reuse both directories. AMD64 runs have no Box64 cache. A reused volume
+does not prove a cache hit or a successful world save. Check server logs.
+Each case saves CPU and memory samples during startup and, where available,
+the cgroup memory peak in bytes at readiness. The last case enables Steam
+with the initial JVM mode (override with BENCH_STEAM_MODE). RCON readiness
+alone does not prove Steam registration or client connectivity. Inspect steam.log.
+AMD64 defaults to JVM-managed compilation outside the chart. ARM64 retains
+interpreter mode. C1 remains an opt-in experiment.

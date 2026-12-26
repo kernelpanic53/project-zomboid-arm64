@@ -35,6 +35,10 @@ spec:
         {{- end }}
 
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
 
       {{- with .Values.priorityClassName }}
@@ -297,7 +301,29 @@ spec:
           emptyDir:
             {{- toYaml .Values.emptyDir.tmp | nindent 12 }}
 
+      {{- range $key := list "server" "config" }}
+      {{- $v := index $.Values.persistence $key }}
+      {{- if and (not $v.enabled) $v.existingClaim }}
+      {{- fail (printf "persistence.%s.existingClaim requires enabled=true" $key) }}
+      {{- end }}
+      {{- if or (not $v.enabled) $v.existingClaim }}
+        - name: {{ $key }}-data
+          {{- if $v.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ $v.existingClaim | quote }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- end }}
+      {{- end }}
+
+  {{- $server := .Values.persistence.server }}
+  {{- $config := .Values.persistence.config }}
+  {{- $createServer := and $server.enabled (not $server.existingClaim) }}
+  {{- $createConfig := and $config.enabled (not $config.existingClaim) }}
+  {{- if or $createServer $createConfig }}
   volumeClaimTemplates:
+    {{- if $createServer }}
     - metadata:
         name: server-data
         {{- with .Values.persistence.server.annotations }}
@@ -318,6 +344,8 @@ spec:
           requests:
             storage: {{ .Values.persistence.server.size | quote }}
 
+    {{- end }}
+    {{- if $createConfig }}
     - metadata:
         name: config-data
         {{- with .Values.persistence.config.annotations }}
@@ -337,3 +365,5 @@ spec:
         resources:
           requests:
             storage: {{ .Values.persistence.config.size | quote }}
+    {{- end }}
+  {{- end }}
